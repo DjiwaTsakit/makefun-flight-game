@@ -532,7 +532,7 @@ function drawRings(project, t) {
 // ---------- aircraft (chase view) ----------
 function drawPlane(t) {
   const p = S.plane;
-  const camY = { cockpit: 0.94, chase: 0.71, front: 0.56, side: 0.56 }[sel.camera] || 0.71;
+  const camY = { cockpit: 0.94, chase: 0.60, front: 0.56, side: 0.56 }[sel.camera] || 0.60;
   // the airframe lags and drifts against the turn instead of sitting dead-centre
   const drift = sel.camera === 'chase' && screen === 'play' ? -S.bank * 46 : 0;
   const cx = W / 2 + drift, cy = H * camY + Math.sin(t * 2.1) * 3 + (sel.camera === 'chase' ? Math.abs(S.bank) * 14 : 0);
@@ -540,9 +540,7 @@ function drawPlane(t) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(sel.camera === 'side' && screen === 'play' ? -S.pitch * 0.8 : S.bank * (sel.camera === 'front' ? -0.9 : 0.95));
-  // chase view is from behind and slightly above: foreshorten the airframe so it
-  // reads as flying away from the camera, not as a top-down diagram pointing up
-  ctx.scale(s, s * (sel.camera === 'chase' ? 0.7 : 1));
+  ctx.scale(s, s);
   if (sel.camera === 'cockpit') {
     // nose + glareshield; instruments live in the HUD panel
     ctx.fillStyle = p.body;
@@ -659,108 +657,95 @@ function drawPlane(t) {
       ctx.beginPath(); ctx.moveTo(side * (span + 18), yy); ctx.lineTo(side * (span + 18 + len), yy + 16); ctx.stroke();
     }
   }
-  // wings with dihedral: tips raised toward the camera, swept trailing edge
+  // REAR VIEW, like a plane seen from directly behind: round fuselage tail,
+  // tall fin on top, tailplanes mid-body, long low wings with engine pods.
+  const flex = Math.sin(t * 7) * 3 - Math.abs(S.bank) * 12;
   for (const side of [-1, 1]) {
-    const flex = Math.sin(t * 7 + side) * 3 + Math.abs(S.bank) * -10;
-    const tipY = (jet ? 26 : -16) + flex, tipTrailY = (jet ? 52 : 8) + flex;
-    // wing thickness shadow under the trailing edge
-    ctx.fillStyle = 'rgba(24,34,46,0.45)';
+    const tipY = 2 + flex;
+    // long low wing, slight dihedral, thick root thinning to the tip
+    ctx.fillStyle = 'rgba(24,34,46,0.4)';
     ctx.beginPath();
-    ctx.moveTo(side * 16, 2); ctx.quadraticCurveTo(side * span * 0.55, tipY - 2, side * span, tipY + 7);
-    ctx.lineTo(side * span, tipTrailY + 7); ctx.quadraticCurveTo(side * span * 0.5, 41, side * 20, 47);
+    ctx.moveTo(side * 34, 40); ctx.quadraticCurveTo(side * span * 0.6, tipY + 16, side * span, tipY + 8);
+    ctx.lineTo(side * span, tipY + 17); ctx.quadraticCurveTo(side * span * 0.55, 52, side * 34, 58);
     ctx.closePath(); ctx.fill();
     ctx.fillStyle = p.wing;
     ctx.beginPath();
-    ctx.moveTo(side * 16, -6);
-    ctx.quadraticCurveTo(side * span * 0.55, tipY - 8, side * span, tipY);
-    ctx.lineTo(side * span, tipTrailY);
-    ctx.quadraticCurveTo(side * span * 0.5, 34, side * 20, 40);
+    ctx.moveTo(side * 30, 26); ctx.quadraticCurveTo(side * span * 0.6, tipY + 4, side * span, tipY);
+    ctx.lineTo(side * span, tipY + 10); ctx.quadraticCurveTo(side * span * 0.55, 44, side * 32, 52);
     ctx.closePath(); ctx.fill();
-    // sunlit leading edge + shaded underside strip
-    ctx.strokeStyle = 'rgba(255,226,170,0.85)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(side * 16, -6);
-    ctx.quadraticCurveTo(side * span * 0.55, tipY - 8, side * span, tipY); ctx.stroke();
-    ctx.fillStyle = 'rgba(30,42,56,0.20)';
-    ctx.beginPath();
-    ctx.moveTo(side * 20, 40); ctx.quadraticCurveTo(side * span * 0.5, 34, side * span, tipTrailY);
-    ctx.lineTo(side * span, tipTrailY - 9); ctx.quadraticCurveTo(side * span * 0.5, 24, side * 20, 30);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = p.trim;
-    ctx.beginPath();
-    ctx.moveTo(side * (span - 36), tipY + 4); ctx.lineTo(side * span, tipY);
-    ctx.lineTo(side * span, tipTrailY); ctx.lineTo(side * (span - 36), tipTrailY - 2);
-    ctx.closePath(); ctx.fill();
-    // aileron hinge line + flap split
+    ctx.strokeStyle = 'rgba(255,226,170,0.8)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(side * 30, 26);
+    ctx.quadraticCurveTo(side * span * 0.6, tipY + 4, side * span, tipY); ctx.stroke();
+    // flap/aileron hinge lines
     ctx.strokeStyle = 'rgba(30,42,56,0.4)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(side * span * 0.45, 22 + flex * 0.5);
-    ctx.quadraticCurveTo(side * span * 0.75, tipTrailY - 8, side * (span - 40), tipTrailY - 6); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(side * span * 0.62, 8 + flex * 0.6); ctx.lineTo(side * span * 0.62, 26 + flex * 0.6); ctx.stroke();
-    // nav light
+    ctx.beginPath(); ctx.moveTo(side * span * 0.4, 40);
+    ctx.quadraticCurveTo(side * span * 0.72, tipY + 12, side * (span - 34), tipY + 9); ctx.stroke();
+    // winglet + nav light
+    ctx.fillStyle = p.trim;
+    ctx.beginPath(); ctx.moveTo(side * span, tipY + 10); ctx.lineTo(side * (span + 4), tipY - 20);
+    ctx.lineTo(side * (span - 12), tipY + 2); ctx.closePath(); ctx.fill();
     ctx.fillStyle = Math.sin(t * 6) > 0 ? (side < 0 ? '#ff4444' : '#44ff77') : '#552222';
-    ctx.beginPath(); ctx.arc(side * span, (tipY + tipTrailY) / 2, 5, 0, TAU); ctx.fill();
-  }
-  // exhaust shimmer trailing from the tail
-  if (screen === 'play' && !jet) {
-    for (let i = 0; i < 4; i++) {
-      const yy = 104 + i * 26, rr = 7 + i * 5;
-      ctx.fillStyle = `rgba(240,244,248,${0.20 - i * 0.045})`;
-      ctx.beginPath(); ctx.ellipse(Math.sin(t * 6 + i * 1.7) * 6, yy, rr, rr * 0.62, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(side * span, tipY + 4, 5, 0, TAU); ctx.fill();
+    // engine pod slung under the wing, exhaust facing the camera
+    const ex = side * span * 0.46, ey = 62 + flex * 0.4;
+    ctx.fillStyle = p.wing; ctx.fillRect(ex - 6, 38, 12, 16);
+    const pod = ctx.createRadialGradient(ex - 7, ey - 8, 4, ex, ey, 30);
+    pod.addColorStop(0, p.body); pod.addColorStop(1, p.wing);
+    ctx.fillStyle = pod; ctx.beginPath(); ctx.ellipse(ex, ey, 27, 29, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = p.trim; ctx.beginPath(); ctx.ellipse(ex, ey, 27, 29, 0, Math.PI * 0.15, Math.PI * 0.85); ctx.fill();
+    ctx.fillStyle = '#1c242e'; ctx.beginPath(); ctx.arc(ex, ey, 15, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#39434e'; ctx.beginPath(); ctx.arc(ex, ey, 7, 0, TAU); ctx.fill();
+    if (screen === 'play') {
+      const heat = 0.10 + (S.throttle || 0.5) * 0.12;
+      ctx.fillStyle = `rgba(255,190,110,${heat})`;
+      ctx.beginPath(); ctx.ellipse(ex, ey + 34, 13, 22, 0, 0, TAU); ctx.fill();
     }
   }
-  // tailplane (nearest the camera, so widest) + tall fin
-  ctx.fillStyle = p.wing;
-  ctx.beginPath(); ctx.moveTo(-96, 78); ctx.quadraticCurveTo(0, 62, 96, 78); ctx.lineTo(78, 98); ctx.quadraticCurveTo(0, 86, -78, 98); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = p.trim;
-  ctx.beginPath(); ctx.moveTo(-96, 78); ctx.quadraticCurveTo(0, 62, 96, 78); ctx.lineTo(92, 86); ctx.quadraticCurveTo(0, 71, -92, 86); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(-8, 84); ctx.quadraticCurveTo(-3, 26, 4, -2); ctx.quadraticCurveTo(11, 30, 10, 84); ctx.closePath(); ctx.fill();
-  // fuselage
-  const fus = ctx.createLinearGradient(-34, 0, 34, 0);
-  fus.addColorStop(0, p.wing); fus.addColorStop(0.5, p.body); fus.addColorStop(1, p.wing);
+  // tailplanes either side of the rear fuselage
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = p.trim;
+    ctx.beginPath();
+    ctx.moveTo(side * 26, -34); ctx.quadraticCurveTo(side * 82, -44, side * 118, -52);
+    ctx.lineTo(side * 118, -38); ctx.quadraticCurveTo(side * 76, -26, side * 28, -18);
+    ctx.closePath(); ctx.fill();
+  }
+  // round rear fuselage
+  const fus = ctx.createRadialGradient(-20, -28, 12, 0, 6, 96);
+  fus.addColorStop(0, p.body); fus.addColorStop(0.7, p.body); fus.addColorStop(1, p.wing);
   ctx.fillStyle = fus;
+  ctx.beginPath(); ctx.ellipse(0, 4, 62, 72, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,238,205,0.45)';
+  ctx.beginPath(); ctx.ellipse(-24, -26, 20, 34, 0.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(24,36,50,0.18)';
+  ctx.beginPath(); ctx.ellipse(38, 30, 18, 40, -0.4, 0, TAU); ctx.fill();
+  // belly stripe + APU exhaust + tail cone seam
+  ctx.fillStyle = p.trim;
+  ctx.beginPath(); ctx.ellipse(0, 58, 40, 17, 0, 0, Math.PI); ctx.fill();
+  ctx.strokeStyle = 'rgba(30,42,56,0.35)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(0, 52); ctx.stroke();
+  ctx.fillStyle = '#1c242e'; ctx.beginPath(); ctx.arc(0, -30, 11, 0, TAU); ctx.fill();
+  ctx.fillStyle = p.trim; ctx.beginPath(); ctx.arc(0, -30, 5, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(30,40,52,0.75)'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(p.id === 'hornet' ? 'H-7 · 07' : p.id === 'albatross' ? 'G-9 · PK-ALB' : 'KT-2 · PK-KST', 0, 34);
+  // tall fin rising from the top of the fuselage
+  ctx.fillStyle = p.trim;
   ctx.beginPath();
-  ctx.moveTo(0, -84);
-  ctx.quadraticCurveTo(24, -52, 30, -2);
-  ctx.quadraticCurveTo(29, 52, 14, 92);
-  ctx.lineTo(-14, 92);
-  ctx.quadraticCurveTo(-29, 52, -30, -2);
-  ctx.quadraticCurveTo(-24, -52, 0, -84);
-  ctx.fill();
-  // rounded-body shading: lit spine, shaded flanks
-  ctx.fillStyle = 'rgba(255,238,205,0.5)';
-  ctx.beginPath(); ctx.ellipse(-7, -6, 9, 74, 0.06, 0, TAU); ctx.fill();
-  ctx.fillStyle = 'rgba(24,36,50,0.22)';
-  ctx.beginPath(); ctx.ellipse(20, 16, 10, 62, -0.08, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(-21, 22, 8, 52, 0.08, 0, TAU); ctx.fill();
-  // canopy with sunset glint, seen from behind-above
-  const can = ctx.createLinearGradient(0, -66, 0, -6);
-  can.addColorStop(0, '#bfe3f2'); can.addColorStop(0.55, '#3d6e8f'); can.addColorStop(1, '#1d3548');
-  ctx.fillStyle = can;
-  ctx.beginPath(); ctx.ellipse(0, -34, 16, 30, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = 'rgba(255,220,170,0.75)';
-  ctx.beginPath(); ctx.ellipse(-6, -50, 5, 12, -0.25, 0, TAU); ctx.fill();
-  // stripe + panel lines + registration
-  ctx.fillStyle = p.trim; ctx.fillRect(-31, 26, 62, 9);
-  ctx.strokeStyle = 'rgba(30,40,52,0.35)'; ctx.lineWidth = 1.4;
-  for (const yy of [-6, 14, 48, 68]) { ctx.beginPath(); ctx.moveTo(-29, yy); ctx.quadraticCurveTo(0, yy + 5, 29, yy); ctx.stroke(); }
-  ctx.fillStyle = 'rgba(30,40,52,0.75)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText(p.id === 'hornet' ? 'H-7 · 07' : p.id === 'albatross' ? 'G-9 · PK-ALB' : 'KT-2 · PK-KST', 0, 62);
-  if (jet) {
-    // afterburner flame when boosting
-    const flame = keys.Space && screen === 'play' ? 90 + Math.sin(t * 40) * 18 : 26;
-    const fg = ctx.createLinearGradient(0, 96, 0, 96 + flame);
-    fg.addColorStop(0, 'rgba(160,220,255,0.95)'); fg.addColorStop(0.5, 'rgba(80,140,255,0.6)'); fg.addColorStop(1, 'rgba(80,140,255,0)');
+  ctx.moveTo(-9, -52); ctx.quadraticCurveTo(-6, -128, 0, -158);
+  ctx.quadraticCurveTo(7, -126, 10, -52); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath(); ctx.moveTo(-9, -52); ctx.quadraticCurveTo(-6, -128, 0, -158);
+  ctx.quadraticCurveTo(-1, -120, -2, -52); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = Math.sin(t * 6) > 0 ? '#ffffff' : '#8a94a0';
+  ctx.beginPath(); ctx.arc(0, -160, 4, 0, TAU); ctx.fill();
+  if (jet && keys.Space && screen === 'play') {
+    const flame = 70 + Math.sin(t * 40) * 16;
+    const fg = ctx.createLinearGradient(0, 70, 0, 70 + flame);
+    fg.addColorStop(0, 'rgba(160,220,255,0.9)'); fg.addColorStop(1, 'rgba(80,140,255,0)');
     ctx.fillStyle = fg;
-    ctx.beginPath(); ctx.moveTo(-11, 96); ctx.lineTo(0, 96 + flame); ctx.lineTo(11, 96); ctx.closePath(); ctx.fill();
-  } else {
-    // prop disc blur at the nose
-    ctx.fillStyle = 'rgba(30,34,40,0.18)';
-    ctx.beginPath(); ctx.ellipse(0, -88, 50, 8, 0, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(30,34,40,0.4)'; ctx.lineWidth = 3;
-    const a = t * 55;
-    ctx.beginPath(); ctx.moveTo(Math.cos(a) * 48, -88 + Math.sin(a) * 7); ctx.lineTo(-Math.cos(a) * 48, -88 - Math.sin(a) * 7); ctx.stroke();
-    ctx.fillStyle = p.trim; ctx.beginPath(); ctx.arc(0, -88, 6, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-16, 68); ctx.lineTo(0, 70 + flame); ctx.lineTo(16, 68); ctx.closePath(); ctx.fill();
   }
   ctx.restore();
+
 }
 
 // ---------- HUD ----------
