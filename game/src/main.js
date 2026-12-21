@@ -533,7 +533,9 @@ function drawRings(project, t) {
 function drawPlane(t) {
   const p = S.plane;
   const camY = { cockpit: 0.94, chase: 0.71, front: 0.56, side: 0.56 }[sel.camera] || 0.71;
-  const cx = W / 2, cy = H * camY + Math.sin(t * 2.1) * 3;
+  // the airframe lags and drifts against the turn instead of sitting dead-centre
+  const drift = sel.camera === 'chase' && screen === 'play' ? -S.bank * 46 : 0;
+  const cx = W / 2 + drift, cy = H * camY + Math.sin(t * 2.1) * 3 + (sel.camera === 'chase' ? Math.abs(S.bank) * 14 : 0);
   const s = Math.min(W, H) / 620 * (sel.camera === 'cockpit' ? 1.05 : 1);
   ctx.save();
   ctx.translate(cx, cy);
@@ -648,9 +650,25 @@ function drawPlane(t) {
       ctx.quadraticCurveTo(side * (span + 26), 130, side * (span + 8), 238); ctx.stroke();
     }
   }
+  // speed streaks streaming past the wingtips
+  if (screen === 'play') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const yy = -30 + i * 46 + Math.sin(t * 9 + i * 2.1 + side) * 7;
+      const len = 44 + ((t * 260 + i * 57) % 70);
+      ctx.beginPath(); ctx.moveTo(side * (span + 18), yy); ctx.lineTo(side * (span + 18 + len), yy + 16); ctx.stroke();
+    }
+  }
   // wings with dihedral: tips raised toward the camera, swept trailing edge
   for (const side of [-1, 1]) {
-    const tipY = jet ? 26 : -16, tipTrailY = jet ? 52 : 8;
+    const flex = Math.sin(t * 7 + side) * 3 + Math.abs(S.bank) * -10;
+    const tipY = (jet ? 26 : -16) + flex, tipTrailY = (jet ? 52 : 8) + flex;
+    // wing thickness shadow under the trailing edge
+    ctx.fillStyle = 'rgba(24,34,46,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(side * 16, 2); ctx.quadraticCurveTo(side * span * 0.55, tipY - 2, side * span, tipY + 7);
+    ctx.lineTo(side * span, tipTrailY + 7); ctx.quadraticCurveTo(side * span * 0.5, 41, side * 20, 47);
+    ctx.closePath(); ctx.fill();
     ctx.fillStyle = p.wing;
     ctx.beginPath();
     ctx.moveTo(side * 16, -6);
@@ -672,9 +690,22 @@ function drawPlane(t) {
     ctx.moveTo(side * (span - 36), tipY + 4); ctx.lineTo(side * span, tipY);
     ctx.lineTo(side * span, tipTrailY); ctx.lineTo(side * (span - 36), tipTrailY - 2);
     ctx.closePath(); ctx.fill();
+    // aileron hinge line + flap split
+    ctx.strokeStyle = 'rgba(30,42,56,0.4)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(side * span * 0.45, 22 + flex * 0.5);
+    ctx.quadraticCurveTo(side * span * 0.75, tipTrailY - 8, side * (span - 40), tipTrailY - 6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(side * span * 0.62, 8 + flex * 0.6); ctx.lineTo(side * span * 0.62, 26 + flex * 0.6); ctx.stroke();
     // nav light
     ctx.fillStyle = Math.sin(t * 6) > 0 ? (side < 0 ? '#ff4444' : '#44ff77') : '#552222';
     ctx.beginPath(); ctx.arc(side * span, (tipY + tipTrailY) / 2, 5, 0, TAU); ctx.fill();
+  }
+  // exhaust shimmer trailing from the tail
+  if (screen === 'play' && !jet) {
+    for (let i = 0; i < 4; i++) {
+      const yy = 104 + i * 26, rr = 7 + i * 5;
+      ctx.fillStyle = `rgba(240,244,248,${0.20 - i * 0.045})`;
+      ctx.beginPath(); ctx.ellipse(Math.sin(t * 6 + i * 1.7) * 6, yy, rr, rr * 0.62, 0, 0, TAU); ctx.fill();
+    }
   }
   // tailplane (nearest the camera, so widest) + tall fin
   ctx.fillStyle = p.wing;
@@ -694,6 +725,12 @@ function drawPlane(t) {
   ctx.quadraticCurveTo(-29, 52, -30, -2);
   ctx.quadraticCurveTo(-24, -52, 0, -84);
   ctx.fill();
+  // rounded-body shading: lit spine, shaded flanks
+  ctx.fillStyle = 'rgba(255,238,205,0.5)';
+  ctx.beginPath(); ctx.ellipse(-7, -6, 9, 74, 0.06, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(24,36,50,0.22)';
+  ctx.beginPath(); ctx.ellipse(20, 16, 10, 62, -0.08, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-21, 22, 8, 52, 0.08, 0, TAU); ctx.fill();
   // canopy with sunset glint, seen from behind-above
   const can = ctx.createLinearGradient(0, -66, 0, -6);
   can.addColorStop(0, '#bfe3f2'); can.addColorStop(0.55, '#3d6e8f'); can.addColorStop(1, '#1d3548');
@@ -1002,7 +1039,7 @@ function stageShot(name) {
   if (name === 'play' || name === 'cockpit' || name === 'front' || name === 'side') {
     if (name !== 'play') sel.camera = name;
     // composed frame: gold ring big ahead, volcano behind it, terraces below, coast right
-    S.x = 620; S.z = -760; S.alt = 640; S.heading = -0.32; S.bank = -0.38; S.pitch = 0.06;
+    S.x = 620; S.z = -760; S.alt = 640; S.heading = -0.32; S.bank = name === 'play' ? -0.52 : -0.38; S.pitch = 0.06;
     S.speed = 74; S.throttle = 0.78; S.ringIdx = 1; S.rings[0].done = true;
     S.score = 1480; S.time = 41; S.combo = 2; S.fuel = 86; screen = 'play';
     for (let i = 0; i < 30; i++) {
