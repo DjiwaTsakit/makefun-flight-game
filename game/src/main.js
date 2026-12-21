@@ -27,16 +27,22 @@ const MODES = [
   { id: 'approach', name: 'Final Approach', desc: '5 descending rings, then land on runway 36.', rings: 5, par: 120 },
 ];
 const PLANES = [
-  { id: 'kestrel', name: 'Kestrel KT-2', desc: 'Trainer. Balanced, forgiving stall.', top: 92, accel: 14, turn: 0.62, stall: 34, ringR: 88, mult: 1, body: '#e8eef4', trim: '#e4572e', wing: '#cfd9e2' },
-  { id: 'albatross', name: 'Albatross G-9', desc: 'Motor-glider. Slow, stable, wide ring tolerance.', top: 68, accel: 9, turn: 0.45, stall: 26, ringR: 112, mult: 1.1, body: '#f4f1e4', trim: '#1d7874', wing: '#e6e0cb' },
-  { id: 'hornet', name: 'Hornet H-7', desc: 'Jet. Fast and twitchy. Score x1.5, no mercy.', top: 138, accel: 24, turn: 0.85, stall: 46, ringR: 78, mult: 1.5, body: '#3a4656', trim: '#f2b705', wing: '#2c3542' },
+  { id: 'kestrel', name: 'Kestrel KT-2', desc: 'Trainer, balanced, forgiving stall. SPD ▰▰▰ · AGILITY ▰▰▰ · RING ▰▰▰', top: 92, accel: 14, turn: 0.62, stall: 34, ringR: 88, mult: 1, body: '#e8eef4', trim: '#e4572e', wing: '#cfd9e2' },
+  { id: 'albatross', name: 'Albatross G-9', desc: 'Motor-glider, slow and stable, wide rings. SPD ▰▰ · AGILITY ▰▰ · RING ▰▰▰▰▰', top: 68, accel: 9, turn: 0.45, stall: 26, ringR: 112, mult: 1.1, body: '#f4f1e4', trim: '#1d7874', wing: '#e6e0cb' },
+  { id: 'hornet', name: 'Hornet H-7', desc: 'Jet, fast and twitchy, score x1.5. SPD ▰▰▰▰▰ · AGILITY ▰▰▰▰ · RING ▰▰', top: 138, accel: 24, turn: 0.85, stall: 46, ringR: 78, mult: 1.5, body: '#3a4656', trim: '#f2b705', wing: '#2c3542' },
 ];
 const DIFFS = [
   { id: 'calm', name: 'Calm', wind: 0, mult: 1 },
   { id: 'breezy', name: 'Breezy', wind: 6, mult: 1.25 },
   { id: 'storm', name: 'Storm', wind: 14, mult: 1.6 },
 ];
-const sel = { mode: 0, plane: 0, diff: 1, camera: 'chase', sound: true, invert: false };
+const sel = { mode: 0, plane: 0, diff: 1, camera: 'chase', sound: true, invert: false, sky: 0 };
+const SKIES = [
+  { name: 'Golden sunset', top: '#1d4e79', mid: '#7fb2d9', low: '#f6c177', glow: '#e8906f', haze: '246,193,119' },
+  { name: 'Clear noon', top: '#2a7fc4', mid: '#8fd0ee', low: '#d9f2fb', glow: '#bfe8f5', haze: '200,230,245' },
+  { name: 'Blue dusk', top: '#14264d', mid: '#3d5a8f', low: '#e88ca0', glow: '#7a4a6e', haze: '150,140,190' },
+];
+let particles = [];
 let best = Number(localStorage.getItem('merapi-best') || 0);
 
 // ---------- world ----------
@@ -95,7 +101,7 @@ function newRun() {
     heading: approach ? 0.18 : 0, pitch: 0, bank: 0, speed: plane.id === 'hornet' ? 86 : 62,
     throttle: 0.62, vy: 0, time: 0, score: 0, ringIdx: 0, rings, mode, plane,
     diff: DIFFS[sel.diff], windNow: 0, msg: '', msgT: 0, landed: false, crashWhy: '',
-    centerBonus: 0, finished: false,
+    centerBonus: 0, finished: false, fuel: 100, combo: 0, bestCombo: 0, sky: SKIES[sel.sky],
   };
   popups = [];
   say(`${mode.name} in the ${plane.name}. Fly through the gold ring.`);
@@ -136,6 +142,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyR' && screen !== 'dashboard') { newRun(); screen = 'play'; }
   else if (e.code === 'KeyM' && screen !== 'dashboard') screen = 'dashboard';
   else if (e.code === 'KeyC') sel.camera = sel.camera === 'chase' ? 'cockpit' : 'chase';
+  else if (e.code === 'KeyI') sel.invert = !sel.invert;
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 canvas.addEventListener('pointerdown', (e) => {
@@ -155,6 +162,10 @@ function step(dt) {
   if (!S || screen !== 'play') return;
   const p = S.plane;
   S.time += dt; S.msgT = Math.max(0, S.msgT - dt);
+  S.fuel = Math.max(0, S.fuel - dt * (0.55 + S.throttle * 1.5));
+  if (S.fuel <= 0) S.throttle = Math.min(S.throttle, 0.12); // coughing engine, glide home
+  for (const pt of particles) { pt.t += dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.z += pt.vz * dt; pt.vy -= 26 * dt; }
+  particles = particles.filter((pt) => pt.t < 1.4);
   // controls
   let bankIn = (keys.ArrowLeft || keys.KeyA ? -1 : 0) + (keys.ArrowRight || keys.KeyD ? 1 : 0);
   let pitchIn = (keys.ArrowUp || keys.KeyW ? 1 : 0) + (keys.ArrowDown || keys.KeyS ? -1 : 0);
@@ -197,9 +208,16 @@ function step(dt) {
       if (radial <= p.ringR) {
         ring.done = true;
         const center = Math.round(500 * (1 - radial / p.ringR));
-        const gain = Math.round((1000 + center) * p.mult * S.diff.mult);
+        S.combo = center > 300 ? S.combo + 1 : 0;
+        S.bestCombo = Math.max(S.bestCombo, S.combo);
+        const comboMult = 1 + Math.min(4, S.combo) * 0.15;
+        const gain = Math.round((1000 + center) * p.mult * S.diff.mult * comboMult);
         S.score += gain; S.centerBonus += center; S.ringIdx += 1;
-        popups.push({ text: `+${gain}${center > 380 ? '  DEAD CENTRE' : ''}`, t: 0 });
+        for (let i = 0; i < 42; i++) {
+          const a = (i / 42) * TAU, sp = 26 + (i % 7) * 9;
+          particles.push({ x: ring.x, y: ring.y, z: ring.z, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: Math.sin(a * 2) * 14, t: 0 });
+        }
+        popups.push({ text: `+${gain.toLocaleString()}${center > 380 ? '  DEAD CENTRE' : ''}${S.combo > 1 ? `  COMBO x${S.combo}` : ''}`, t: 0 });
         chime(); shake = Math.max(shake, 3);
         if (S.ringIdx >= S.rings.length) {
           if (S.mode.id === 'approach') say('All rings clear. Land on runway 36, ahead and below.');
@@ -271,9 +289,10 @@ function drawScene(t) {
   const project = projector();
   const horizonY = H * 0.46 + Math.sin(S.pitch) * H * 0.8;
   // sky
+  const pal = S.sky || SKIES[0];
   const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#1d4e79'); sky.addColorStop(0.42, '#7fb2d9');
-  sky.addColorStop(0.55, '#f6c177'); sky.addColorStop(0.62, '#e8906f'); sky.addColorStop(1, '#7a5a44');
+  sky.addColorStop(0, pal.top); sky.addColorStop(0.42, pal.mid);
+  sky.addColorStop(0.55, pal.low); sky.addColorStop(0.62, pal.glow); sky.addColorStop(1, '#7a5a44');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
   // sun + clouds (parallax by heading)
   const sunBearing = angWrap(-0.7 - S.heading);
@@ -326,7 +345,8 @@ function drawScene(t) {
     const vDist = Math.hypot(cell.cx - VOLCANO.x, cell.cz - VOLCANO.z);
     const hash = Math.abs(Math.sin(cell.gx * 12.9898 + cell.gz * 78.233) * 43758.5453) % 1;
     let col;
-    if (sea) col = hash > 0.5 ? '#1f6f8b' : '#227d99';
+    if (sea) col = cell.cx < 3900 ? (hash > 0.45 ? '#7fc4bd' : '#5fb3ac') : (hash > 0.5 ? '#1f6f8b' : '#227d99'); // foam shallows at the coast
+    else if (cell.cx > 2600) col = hash > 0.5 ? '#e3cf9e' : '#d9c28c'; // beach strip
     else if (vDist < 2150) col = hash > 0.4 ? '#5b4a42' : '#7a5c48';           // ash cone
     else if (vDist < 3600) col = hash > 0.5 ? '#2e5d3a' : '#356b42';           // forest skirt
     else if (hash > 0.86) col = '#c9b18c';                                      // village
@@ -334,7 +354,7 @@ function drawScene(t) {
     // haze with distance
     const haze = clamp(cell.d / RANGE, 0, 1) * 0.55;
     poly(corners, col);
-    if (haze > 0.04) poly(corners, `rgba(246,193,119,${haze.toFixed(2)})`);
+    if (haze > 0.04) poly(corners, `rgba(${(S.sky || SKIES[0]).haze},${haze.toFixed(2)})`);
     // terrace contour lines on near fields
     if (!sea && cell.d < 2600 && vDist >= 3200) {
       ctx.strokeStyle = 'rgba(60,90,40,0.35)'; ctx.lineWidth = 1;
@@ -346,6 +366,31 @@ function drawScene(t) {
   drawRunway(project, t);
   drawTrees(project);
   drawRings(project, t);
+  // aircraft shadow racing over the terraces
+  const shadow = project(S.x + 60, terrainH(S.x, S.z) + 2, S.z + 40);
+  if (shadow && S.alt - terrainH(S.x, S.z) < 900) {
+    ctx.fillStyle = 'rgba(20,30,20,0.35)';
+    ctx.beginPath(); ctx.ellipse(shadow.x, shadow.y, 130 * shadow.scale, 26 * shadow.scale, -S.bank * 0.5, 0, TAU); ctx.fill();
+  }
+  // ring-pass spark particles
+  for (const pt of particles) {
+    const pr = project(pt.x, pt.y, pt.z);
+    if (!pr) continue;
+    ctx.fillStyle = `rgba(255,214,90,${clamp(1.1 - pt.t, 0, 0.85)})`;
+    ctx.beginPath(); ctx.arc(pr.x, pr.y, clamp(3.2 * pr.scale, 1.2, 4), 0, TAU); ctx.fill();
+  }
+  // a skein of egrets crossing the coast
+  ctx.strokeStyle = 'rgba(40,50,60,0.75)'; ctx.lineWidth = 2;
+  for (let i = 0; i < 7; i++) {
+    const bx = W * 0.72 + Math.sin(t * 0.24 + i * 0.7) * 60 + (i % 3) * 34 - Math.floor(i / 3) * 26;
+    const by = H * 0.24 + Math.cos(t * 0.3 + i) * 12 + Math.floor(i / 3) * 20;
+    const flap = Math.sin(t * 9 + i * 1.3) * 5;
+    ctx.beginPath(); ctx.moveTo(bx - 9, by - flap); ctx.quadraticCurveTo(bx, by + 3, bx + 9, by - flap); ctx.stroke();
+  }
+  // photographic vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.95);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(8,10,18,0.34)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
 }
 function drawVolcanoSmoke(project, t) {
   const peak = project(VOLCANO.x, VOLCANO.h + 60, VOLCANO.z);
@@ -415,8 +460,20 @@ function drawTrees(project) {
     if (!base || base.depth > 4200 || base.depth < 60) continue;
     const hpx = 34 * base.scale;
     if (hpx < 2) continue;
-    ctx.fillStyle = i % 9 === 0 ? '#b08968' : '#2f5d33';
-    ctx.beginPath(); ctx.ellipse(base.x, base.y - hpx * 0.55, hpx * 0.42, hpx * 0.6, 0, 0, TAU); ctx.fill();
+    if (i % 9 === 0) {
+      // village house: whitewashed walls, terracotta roof, lit window at dusk
+      ctx.fillStyle = '#efe6d4'; ctx.fillRect(base.x - hpx * 0.55, base.y - hpx * 0.62, hpx * 1.1, hpx * 0.62);
+      ctx.fillStyle = '#a44a32';
+      ctx.beginPath(); ctx.moveTo(base.x - hpx * 0.68, base.y - hpx * 0.62); ctx.lineTo(base.x, base.y - hpx * 1.05);
+      ctx.lineTo(base.x + hpx * 0.68, base.y - hpx * 0.62); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffd76a'; ctx.fillRect(base.x - hpx * 0.14, base.y - hpx * 0.44, hpx * 0.28, hpx * 0.3);
+    } else {
+      ctx.fillStyle = '#4a3826'; ctx.fillRect(base.x - 1.5, base.y - hpx * 0.34, 3, hpx * 0.34);
+      ctx.fillStyle = i % 3 ? '#2f5d33' : '#3c7340';
+      ctx.beginPath(); ctx.ellipse(base.x, base.y - hpx * 0.62, hpx * 0.44, hpx * 0.58, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,220,150,0.28)';
+      ctx.beginPath(); ctx.ellipse(base.x - hpx * 0.16, base.y - hpx * 0.78, hpx * 0.2, hpx * 0.28, 0, 0, TAU); ctx.fill();
+    }
   }
 }
 function drawRings(project, t) {
@@ -480,10 +537,25 @@ function drawPlane(t) {
     ctx.fillStyle = 'rgba(20,30,44,0.92)';
     ctx.beginPath(); ctx.moveTo(-330, 260); ctx.quadraticCurveTo(0, 130, 330, 260); ctx.lineTo(330, 340); ctx.lineTo(-330, 340); ctx.closePath(); ctx.fill();
     ctx.restore();
+    // canopy frame struts + compass card on the glareshield
+    ctx.strokeStyle = 'rgba(16,24,36,0.72)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(W * 0.06, H); ctx.lineTo(W * 0.3, H * 0.34); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(W * 0.94, H); ctx.lineTo(W * 0.7, H * 0.34); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(W * 0.3, H * 0.34); ctx.quadraticCurveTo(W / 2, H * 0.24, W * 0.7, H * 0.34); ctx.stroke();
     return;
   }
   const jet = p.id === 'hornet', glider = p.id === 'albatross';
   const span = glider ? 330 : jet ? 215 : 255;
+  // wingtip vortices streaming behind in a hard turn
+  if (Math.abs(S.bank) > 0.28 && screen === 'play') {
+    for (const side of [-1, 1]) {
+      const vg = ctx.createLinearGradient(side * span, 40, side * (span + 60), 240);
+      vg.addColorStop(0, 'rgba(255,255,255,0.55)'); vg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = vg; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(side * span, jet ? 68 : 35);
+      ctx.quadraticCurveTo(side * (span + 26), 130, side * (span + 8), 238); ctx.stroke();
+    }
+  }
   // wings (swept for the jet, long straight for the glider)
   for (const side of [-1, 1]) {
     ctx.fillStyle = p.wing;
@@ -526,8 +598,12 @@ function drawPlane(t) {
   ctx.beginPath(); ctx.ellipse(0, -52, 17, 42, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = 'rgba(255,220,170,0.75)';
   ctx.beginPath(); ctx.ellipse(-6, -72, 5, 16, -0.25, 0, TAU); ctx.fill();
-  // stripe
+  // stripe + panel lines + registration
   ctx.fillStyle = p.trim; ctx.fillRect(-31, 26, 62, 9);
+  ctx.strokeStyle = 'rgba(30,40,52,0.35)'; ctx.lineWidth = 1.4;
+  for (const yy of [-6, 14, 48, 68]) { ctx.beginPath(); ctx.moveTo(-29, yy); ctx.quadraticCurveTo(0, yy + 5, 29, yy); ctx.stroke(); }
+  ctx.fillStyle = 'rgba(30,40,52,0.75)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(p.id === 'hornet' ? 'H-7 · 07' : p.id === 'albatross' ? 'G-9 · PK-ALB' : 'KT-2 · PK-KST', 0, 62);
   if (jet) {
     // afterburner flame when boosting
     const flame = keys.Space && screen === 'play' ? 90 + Math.sin(t * 40) * 18 : 26;
@@ -672,6 +748,52 @@ function drawHUD(t) {
     ctx.fillText(pop.text, W / 2, H * 0.38 - pop.t * 46 - i * 8);
     ctx.globalAlpha = 1;
   });
+  // fuel + annunciator lamps, bottom-left of the panel
+  ctx.textAlign = 'left'; ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillStyle = S.fuel < 22 ? '#ff5a4e' : 'rgba(255,240,214,0.85)';
+  ctx.fillText(`FUEL ${Math.round(S.fuel)}%`, 18, H - 44);
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.beginPath(); ctx.roundRect(18, H - 36, 130, 10, 5); ctx.fill();
+  ctx.fillStyle = S.fuel < 22 ? '#ff5a4e' : '#8fd14f';
+  ctx.beginPath(); ctx.roundRect(18, H - 36, 130 * S.fuel / 100, 10, 5); ctx.fill();
+  const lamps = [
+    ['STALL', S.speed < S.plane.stall, '#ff5a4e'],
+    ['TERRAIN', groundGap < 130 && S.vy < -4, '#ffb03a'],
+    ['FUEL', S.fuel < 22, '#ffb03a'],
+    ['RING', !!S.rings[S.ringIdx] && dist < 900, '#57e389'],
+  ];
+  lamps.forEach(([label, on, col], i) => {
+    const lx = 18 + i * 76, ly = H - 86;
+    ctx.fillStyle = on ? col : 'rgba(255,255,255,0.10)';
+    ctx.beginPath(); ctx.roundRect(lx, ly, 68, 22, 6); ctx.fill();
+    ctx.fillStyle = on ? '#141a22' : 'rgba(255,240,214,0.45)';
+    ctx.font = '800 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(label, lx + 34, ly + 15);
+  });
+  // minimap: volcano, coast, runway, rings, you
+  const mx = W - 178, my = H - 268, mw = 160, mh = 150;
+  ctx.fillStyle = 'rgba(10,18,28,0.72)';
+  ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(140,200,230,0.45)'; ctx.lineWidth = 1.5; ctx.stroke();
+  const mapX = (x) => mx + ((x + 5200) / 10400) * mw;
+  const mapY = (z) => my + ((z + 7200) / 11800) * mh;
+  ctx.fillStyle = 'rgba(64,150,180,0.55)'; ctx.fillRect(mapX(3200), my + 6, mx + mw - mapX(3200) - 6, mh - 12);
+  ctx.fillStyle = '#c96f4a';
+  ctx.beginPath(); ctx.moveTo(mapX(VOLCANO.x) - 13, mapY(VOLCANO.z) + 10); ctx.lineTo(mapX(VOLCANO.x), mapY(VOLCANO.z) - 13);
+  ctx.lineTo(mapX(VOLCANO.x) + 13, mapY(VOLCANO.z) + 10); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#f5f2e8'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(mapX(RUNWAY.x), mapY(RUNWAY.z - RUNWAY.len / 2)); ctx.lineTo(mapX(RUNWAY.x), mapY(RUNWAY.z + RUNWAY.len / 2)); ctx.stroke();
+  S.rings.forEach((ring, i) => {
+    if (ring.done) return;
+    ctx.fillStyle = i === S.ringIdx ? '#ffcf3f' : 'rgba(64,224,208,0.8)';
+    ctx.beginPath(); ctx.arc(mapX(ring.x), mapY(ring.z), i === S.ringIdx ? 4.5 : 3, 0, TAU); ctx.fill();
+  });
+  ctx.save(); ctx.translate(mapX(S.x), mapY(S.z)); ctx.rotate(S.heading);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5, 6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(160,215,240,0.9)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('MERAPI · RWY 36', mx + 10, my + 18);
   // pause / restart hint
   ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,240,214,0.65)'; ctx.font = '600 13px system-ui, sans-serif';
   ctx.fillText('Esc pause · R restart · C camera · M dashboard', W - 18, H - 16);
@@ -737,11 +859,11 @@ function drawDashboard(t) {
   panel(x2, y0, colW, 300, '3 · WEATHER & SETTINGS');
   DIFFS.forEach((d, i) => optionCard(x2 + 14 + i * ((colW - 28) / 3), y0 + 40, (colW - 36) / 3, 62, d.name, d.wind ? `wind ${d.wind}` : 'no wind', sel.diff === i, () => { sel.diff = i; }));
   const toggles = [
-    [`Camera: ${sel.camera === 'chase' ? 'Chase' : 'Cockpit'}`, () => { sel.camera = sel.camera === 'chase' ? 'cockpit' : 'chase'; }],
-    [`Sound: ${sel.sound ? 'On' : 'Off'}`, () => { sel.sound = !sel.sound; if (!sel.sound && engineGain) engineGain.gain.value = 0; }],
-    [`Invert pitch: ${sel.invert ? 'On' : 'Off'}`, () => { sel.invert = !sel.invert; }],
+    [`Camera: ${sel.camera === 'chase' ? 'Chase' : 'Cockpit'}`, 'C in flight switches too', () => { sel.camera = sel.camera === 'chase' ? 'cockpit' : 'chase'; }],
+    [`Sky: ${SKIES[sel.sky].name}`, 'sunset · noon · dusk', () => { sel.sky = (sel.sky + 1) % SKIES.length; if (S) S.sky = SKIES[sel.sky]; }],
+    [`Sound: ${sel.sound ? 'On' : 'Off'} · Invert: ${sel.invert ? 'On' : 'Off'}`, 'click toggles sound, I inverts pitch', () => { sel.sound = !sel.sound; if (!sel.sound && engineGain) engineGain.gain.value = 0; }],
   ];
-  toggles.forEach(([label, fn], i) => optionCard(x2 + 14, y0 + 116 + i * 58, colW - 28, 50, label, i === 0 ? 'C in flight switches too' : '', false, fn));
+  toggles.forEach(([label, desc, fn], i) => optionCard(x2 + 14, y0 + 116 + i * 58, colW - 28, 50, label, desc, false, fn));
   // briefing + start
   const by = y0 + 316;
   panel(x0, by, colW * 2 + 16, 118, 'BRIEFING');
@@ -776,10 +898,15 @@ function stageShot(name) {
   newRun();
   if (name === 'play' || name === 'cockpit') {
     if (name === 'cockpit') sel.camera = 'cockpit';
+    // composed frame: gold ring big ahead, volcano behind it, terraces below, coast right
     S.x = 620; S.z = -760; S.alt = 640; S.heading = -0.32; S.bank = -0.38; S.pitch = 0.06;
     S.speed = 74; S.throttle = 0.78; S.ringIdx = 1; S.rings[0].done = true;
-    S.score = 1480; S.time = 41; screen = 'play';
-    popups = [{ text: '+1,480  DEAD CENTRE', t: 0.25 }];
+    S.score = 1480; S.time = 41; S.combo = 2; S.fuel = 86; screen = 'play';
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * TAU;
+      particles.push({ x: 470 + Math.cos(a) * 55, y: 660 + Math.sin(a) * 55, z: -1080, vx: Math.cos(a) * 30, vy: Math.sin(a) * 30, vz: 0, t: 0.4 });
+    }
+    popups = [{ text: '+1,480  DEAD CENTRE  COMBO x2', t: 0.25 }];
   } else if (name === 'final') {
     S.x = 300; S.z = 900; S.alt = 560; S.heading = -0.5; S.bank = 0.3; S.speed = 70;
     S.ringIdx = S.rings.length; S.rings.forEach((r) => { r.done = true; });
@@ -818,7 +945,7 @@ function frame(now) {
      ['⌂  Dashboard  (M)', () => { screen = 'dashboard'; }, false]]);
   else if (screen === 'finish') drawOverlay(S.landed ? '✈  LANDED — RUN COMPLETE' : '🏁  RUN COMPLETE',
     [`${S.mode.name} · ${S.plane.name} · ${S.diff.name}`,
-     `Rings ${S.rings.length}/${S.rings.length} · centre bonus ${S.centerBonus.toLocaleString()}`,
+     `Rings ${S.rings.length}/${S.rings.length} · centre bonus ${S.centerBonus.toLocaleString()} · best combo x${S.bestCombo || 0} · fuel left ${Math.round(S.fuel)}%`,
      `Time ${fmtTime(S.time)} (par ${fmtTime(S.mode.par)}) · time bonus +${(S.timeBonus || 0).toLocaleString()}${S.landed ? ' · landing +1,500' : ''}`,
      `SCORE  ${S.score.toLocaleString()} pts${S.score >= best ? '  ★ new best' : `  ·  best ${best.toLocaleString()}`}`],
     [['↻  Fly it again  (R)', () => { newRun(); screen = 'play'; }, true],
