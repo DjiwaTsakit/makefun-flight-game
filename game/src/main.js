@@ -37,6 +37,19 @@ const DIFFS = [
   { id: 'storm', name: 'Storm', wind: 14, mult: 1.6 },
 ];
 const sel = { mode: 0, plane: 0, diff: 1, camera: 'chase', sound: true, invert: false, sky: 0 };
+// four camera positions around the aircraft, cycled with C in flight
+const CAMS = [
+  { id: 'chase', name: 'Chase', desc: 'behind the tail' },
+  { id: 'cockpit', name: 'Cockpit', desc: 'over the nose' },
+  { id: 'front', name: 'Front', desc: 'looking back at the nose' },
+  { id: 'side', name: 'Side', desc: 'wing profile view' },
+];
+function viewHeading() {
+  if (screen !== 'play' && screen !== 'pause') return S.heading;
+  if (sel.camera === 'front') return S.heading + Math.PI;
+  if (sel.camera === 'side') return S.heading + Math.PI / 2;
+  return S.heading;
+}
 const SKIES = [
   { name: 'Golden sunset', top: '#1d4e79', mid: '#7fb2d9', low: '#f6c177', glow: '#e8906f', haze: '246,193,119' },
   { name: 'Clear noon', top: '#2a7fc4', mid: '#8fd0ee', low: '#d9f2fb', glow: '#bfe8f5', haze: '200,230,245' },
@@ -141,7 +154,7 @@ window.addEventListener('keydown', (e) => {
   else if ((e.code === 'Escape' || e.code === 'KeyP') && screen === 'pause') screen = 'play';
   else if (e.code === 'KeyR' && screen !== 'dashboard') { newRun(); screen = 'play'; }
   else if (e.code === 'KeyM' && screen !== 'dashboard') screen = 'dashboard';
-  else if (e.code === 'KeyC') sel.camera = sel.camera === 'chase' ? 'cockpit' : 'chase';
+  else if (e.code === 'KeyC') sel.camera = CAMS[(CAMS.findIndex((c) => c.id === sel.camera) + 1) % CAMS.length].id;
   else if (e.code === 'KeyI') sel.invert = !sel.invert;
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -260,8 +273,9 @@ function crash(why) {
 // ---------- projection ----------
 function projector() {
   const focal = H * 0.95;
-  const fx = Math.sin(S.heading), fz = -Math.cos(S.heading);
-  const rx = Math.cos(S.heading), rz = Math.sin(S.heading);
+  const vh = viewHeading();
+  const fx = Math.sin(vh), fz = -Math.cos(vh);
+  const rx = Math.cos(vh), rz = Math.sin(vh);
   const horizonY = H * 0.46 + Math.sin(S.pitch) * focal * 0.85;
   return function project(x, y, z) {
     const dx = x - S.x, dz = z - S.z;
@@ -295,7 +309,7 @@ function drawScene(t) {
   sky.addColorStop(0.55, pal.low); sky.addColorStop(0.62, pal.glow); sky.addColorStop(1, '#7a5a44');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
   // sun + clouds (parallax by heading)
-  const sunBearing = angWrap(-0.7 - S.heading);
+  const sunBearing = angWrap(-0.7 - viewHeading());
   if (Math.abs(sunBearing) < 1.4) {
     const sx = W / 2 + Math.tan(sunBearing) * H * 0.95, sy = horizonY - H * 0.3;
     const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, 150);
@@ -306,7 +320,7 @@ function drawScene(t) {
   ctx.fillStyle = 'rgba(255,250,240,0.85)';
   for (let i = 0; i < 26; i++) {
     const seed = i * 137.5;
-    const bearing = angWrap(((seed % 628) / 100) - S.heading);
+    const bearing = angWrap(((seed % 628) / 100) - viewHeading());
     if (Math.abs(bearing) > 1.5) continue;
     const cx = W / 2 + Math.tan(bearing) * H * 0.95;
     const cy = horizonY - H * (0.16 + (seed % 23) / 90) + Math.sin(t * 0.1 + i) * 3;
@@ -319,7 +333,7 @@ function drawScene(t) {
   for (const [amp, col, off] of [[0.16, 'rgba(70,95,125,0.55)', 0], [0.1, 'rgba(52,78,92,0.7)', 2.2]]) {
     ctx.beginPath(); ctx.moveTo(0, horizonY + 4);
     for (let x = 0; x <= W; x += 24) {
-      const bearing = S.heading + Math.atan((x - W / 2) / (H * 0.95));
+      const bearing = viewHeading() + Math.atan((x - W / 2) / (H * 0.95));
       const hgt = H * amp * (0.45 + 0.55 * Math.abs(Math.sin(bearing * 3.1 + off)) * Math.abs(Math.cos(bearing * 1.7 + off)));
       ctx.lineTo(x, horizonY - hgt + Math.sin(S.bank) * (x - W / 2) * 0.5);
     }
@@ -518,14 +532,15 @@ function drawRings(project, t) {
 // ---------- aircraft (chase view) ----------
 function drawPlane(t) {
   const p = S.plane;
-  const cx = W / 2, cy = (sel.camera === 'cockpit' ? H * 0.94 : H * 0.71) + Math.sin(t * 2.1) * 3;
+  const camY = { cockpit: 0.94, chase: 0.71, front: 0.56, side: 0.56 }[sel.camera] || 0.71;
+  const cx = W / 2, cy = H * camY + Math.sin(t * 2.1) * 3;
   const s = Math.min(W, H) / 620 * (sel.camera === 'cockpit' ? 1.05 : 1);
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(S.bank * 0.72);
+  ctx.rotate(sel.camera === 'side' && screen === 'play' ? -S.pitch * 0.8 : S.bank * (sel.camera === 'front' ? -0.9 : 0.95));
   // chase view is from behind and slightly above: foreshorten the airframe so it
   // reads as flying away from the camera, not as a top-down diagram pointing up
-  ctx.scale(s, s * (sel.camera === 'cockpit' ? 1 : 0.7));
+  ctx.scale(s, s * (sel.camera === 'chase' ? 0.7 : 1));
   if (sel.camera === 'cockpit') {
     // nose + glareshield; instruments live in the HUD panel
     ctx.fillStyle = p.body;
@@ -548,6 +563,81 @@ function drawPlane(t) {
   }
   const jet = p.id === 'hornet', glider = p.id === 'albatross';
   const span = glider ? 330 : jet ? 215 : 255;
+  if (sel.camera === 'front' && screen === 'play') {
+    // nose-on: prop disc, round cowling, canopy hump, dihedral wings, gear legs
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = p.wing;
+      ctx.beginPath();
+      ctx.moveTo(side * 26, 6); ctx.quadraticCurveTo(side * span * 0.6, -34, side * span, -52);
+      ctx.lineTo(side * span, -34); ctx.quadraticCurveTo(side * span * 0.55, 2, side * 26, 22);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = p.trim;
+      ctx.beginPath(); ctx.moveTo(side * (span - 38), -46); ctx.lineTo(side * span, -52);
+      ctx.lineTo(side * span, -34); ctx.lineTo(side * (span - 38), -30); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = Math.sin(t * 6) > 0 ? (side < 0 ? '#44ff77' : '#ff4444') : '#552222';
+      ctx.beginPath(); ctx.arc(side * span, -43, 5, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,40,52,0.8)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(side * 30, 34); ctx.lineTo(side * 44, 78); ctx.stroke();
+      ctx.fillStyle = '#222a33'; ctx.beginPath(); ctx.ellipse(side * 46, 84, 10, 14, 0, 0, TAU); ctx.fill();
+    }
+    const cow = ctx.createRadialGradient(-14, -18, 8, 0, 0, 62);
+    cow.addColorStop(0, p.body); cow.addColorStop(1, p.wing);
+    ctx.fillStyle = cow; ctx.beginPath(); ctx.ellipse(0, 2, 52, 56, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = p.trim; ctx.beginPath(); ctx.ellipse(0, 30, 50, 16, 0, 0, Math.PI); ctx.fill();
+    const can2 = ctx.createLinearGradient(0, -78, 0, -30);
+    can2.addColorStop(0, '#bfe3f2'); can2.addColorStop(1, '#1d3548');
+    ctx.fillStyle = can2; ctx.beginPath(); ctx.ellipse(0, -52, 26, 30, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,220,170,0.8)'; ctx.beginPath(); ctx.ellipse(-9, -64, 6, 12, -0.3, 0, TAU); ctx.fill();
+    if (!jet) {
+      ctx.fillStyle = 'rgba(30,34,40,0.16)'; ctx.beginPath(); ctx.ellipse(0, 0, 108, 108, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,34,40,0.5)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+      const a2 = t * 55;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a2) * 104, Math.sin(a2) * 104); ctx.lineTo(-Math.cos(a2) * 104, -Math.sin(a2) * 104); ctx.stroke();
+    }
+    ctx.fillStyle = p.trim; ctx.beginPath(); ctx.arc(0, 0, 13, 0, TAU); ctx.fill();
+    ctx.restore(); return;
+  }
+  if (sel.camera === 'side' && screen === 'play') {
+    // profile: nose left, prop disc, canopy, swept wing, tall fin, tailplane
+    ctx.fillStyle = p.trim;
+    ctx.beginPath(); ctx.moveTo(168, -6); ctx.quadraticCurveTo(196, -86, 222, -96);
+    ctx.quadraticCurveTo(238, -40, 236, 2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = p.wing;
+    ctx.beginPath(); ctx.moveTo(196, 8); ctx.lineTo(268, -2); ctx.lineTo(272, 14); ctx.lineTo(202, 20); ctx.closePath(); ctx.fill();
+    const fus2 = ctx.createLinearGradient(0, -44, 0, 40);
+    fus2.addColorStop(0, p.body); fus2.addColorStop(0.55, p.body); fus2.addColorStop(1, p.wing);
+    ctx.fillStyle = fus2;
+    ctx.beginPath();
+    ctx.moveTo(-238, -2); ctx.quadraticCurveTo(-236, -34, -180, -38);
+    ctx.quadraticCurveTo(-60, -44, 60, -30); ctx.quadraticCurveTo(190, -18, 238, 2);
+    ctx.quadraticCurveTo(190, 22, 60, 30); ctx.quadraticCurveTo(-120, 38, -200, 24);
+    ctx.quadraticCurveTo(-236, 16, -238, -2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = p.trim; ctx.fillRect(-196, 8, 400, 9);
+    const can3 = ctx.createLinearGradient(0, -76, 0, -34);
+    can3.addColorStop(0, '#bfe3f2'); can3.addColorStop(1, '#1d3548');
+    ctx.fillStyle = can3;
+    ctx.beginPath(); ctx.moveTo(-96, -36); ctx.quadraticCurveTo(-70, -78, -18, -76);
+    ctx.quadraticCurveTo(28, -72, 40, -34); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,220,170,0.8)'; ctx.beginPath(); ctx.ellipse(-58, -62, 16, 6, -0.35, 0, TAU); ctx.fill();
+    // near wing sweeping down-forward, far wing ghosted behind
+    ctx.fillStyle = 'rgba(30,42,56,0.35)';
+    ctx.beginPath(); ctx.moveTo(-6, -6); ctx.lineTo(96, -64); ctx.lineTo(122, -56); ctx.lineTo(44, 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = p.wing;
+    ctx.beginPath(); ctx.moveTo(-34, 16); ctx.quadraticCurveTo(30, 66, 118, 96);
+    ctx.lineTo(146, 82); ctx.quadraticCurveTo(66, 34, 26, 10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = p.trim;
+    ctx.beginPath(); ctx.moveTo(104, 90); ctx.lineTo(118, 96); ctx.lineTo(146, 82); ctx.lineTo(132, 74); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(30,40,52,0.8)'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(p.id === 'hornet' ? 'H-7 · 07' : p.id === 'albatross' ? 'G-9 · PK-ALB' : 'KT-2 · PK-KST', 120, 2);
+    if (!jet) {
+      ctx.fillStyle = 'rgba(30,34,40,0.18)'; ctx.beginPath(); ctx.ellipse(-246, -4, 9, 74, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,34,40,0.5)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      const a3 = t * 55;
+      ctx.beginPath(); ctx.moveTo(-246 + Math.cos(a3) * 7, -4 + Math.sin(a3) * 72); ctx.lineTo(-246 - Math.cos(a3) * 7, -4 - Math.sin(a3) * 72); ctx.stroke();
+      ctx.fillStyle = p.trim; ctx.beginPath(); ctx.arc(-242, -4, 10, 0, TAU); ctx.fill();
+    }
+    ctx.restore(); return;
+  }
   // wingtip vortices streaming behind in a hard turn
   if (Math.abs(S.bank) > 0.28 && screen === 'play') {
     for (const side of [-1, 1]) {
@@ -872,7 +962,7 @@ function drawDashboard(t) {
   panel(x2, y0, colW, 300, '3 · WEATHER & SETTINGS');
   DIFFS.forEach((d, i) => optionCard(x2 + 14 + i * ((colW - 28) / 3), y0 + 40, (colW - 36) / 3, 62, d.name, d.wind ? `wind ${d.wind}` : 'no wind', sel.diff === i, () => { sel.diff = i; }));
   const toggles = [
-    [`Camera: ${sel.camera === 'chase' ? 'Chase' : 'Cockpit'}`, 'C in flight switches too', () => { sel.camera = sel.camera === 'chase' ? 'cockpit' : 'chase'; }],
+    [`Camera: ${CAMS.find((c) => c.id === sel.camera).name}`, 'chase · cockpit · front · side (C in flight)', () => { sel.camera = CAMS[(CAMS.findIndex((c) => c.id === sel.camera) + 1) % CAMS.length].id; }],
     [`Sky: ${SKIES[sel.sky].name}`, 'sunset · noon · dusk', () => { sel.sky = (sel.sky + 1) % SKIES.length; if (S) S.sky = SKIES[sel.sky]; }],
     [`Sound: ${sel.sound ? 'On' : 'Off'} · Invert: ${sel.invert ? 'On' : 'Off'}`, 'click toggles sound, I inverts pitch', () => { sel.sound = !sel.sound; if (!sel.sound && engineGain) engineGain.gain.value = 0; }],
   ];
@@ -909,8 +999,8 @@ function fmtTime(sec) { return `${String(Math.floor(sec / 60)).padStart(2, '0')}
 const shot = new URLSearchParams(location.search).get('shot');
 function stageShot(name) {
   newRun();
-  if (name === 'play' || name === 'cockpit') {
-    if (name === 'cockpit') sel.camera = 'cockpit';
+  if (name === 'play' || name === 'cockpit' || name === 'front' || name === 'side') {
+    if (name !== 'play') sel.camera = name;
     // composed frame: gold ring big ahead, volcano behind it, terraces below, coast right
     S.x = 620; S.z = -760; S.alt = 640; S.heading = -0.32; S.bank = -0.38; S.pitch = 0.06;
     S.speed = 74; S.throttle = 0.78; S.ringIdx = 1; S.rings[0].done = true;
